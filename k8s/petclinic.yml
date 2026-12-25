@@ -34,8 +34,13 @@ spec:
           env:
             - name: SPRING_PROFILES_ACTIVE
               value: postgres
-            - name: SERVICE_BINDING_ROOT
-              value: /bindings
+            - name: POSTGRES_URL
+              value: jdbc:postgresql://demo-db:5432/
+            - name: POSTGRES_USER
+                valueFrom:
+                  secretKeyRef:
+                    name: dmeo-db
+                    key: password
             - name: SPRING_APPLICATION_JSON
               value: |
                 {
