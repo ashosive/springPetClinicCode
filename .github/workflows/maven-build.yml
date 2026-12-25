@@ -18,87 +18,88 @@ jobs:
         java: [ '17' ]
 
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v4
       - name: Set up JDK ${{matrix.java}}
-        uses: actions/setup-java@v6.3.0
+        uses: actions/setup-java@v4
         with:
           java-version: ${{matrix.java}}
-          distribution: 'temurin'
+          distribution: 'adopt'
           cache: maven
       - name: Build with Maven Wrapper
         run: ./mvnw -B verify
 
-    staging:
-      name: Deploy the verfied commit to kind
-      needs: build
-      if: github.event_name == 'push' && github.ref == 'refs/headds/main'
-      run-on: ubuntu-latest
-      timeout-minutes: 30
-      permissions:
-        contents: read
-      default:
-        run:
-          shell: bash 
-      env:
-        IMAGE: petclinic:{{ github.sha}}
-        KIND_CLUSTER_NAME: petclinic-stagging
-      steps:
-        - uses: actions/checkout@v4
-          with: 
-            ref: ${{ github.sha }}       
-        - name: setup  JDK 17
-          uses: action/checkout@v4
-          with: 
-            java-version: '17'
-            distribution: 'adopt'
-            cache: maven
-        - name: Build the verfied commit's image
-          run: |
-            test "$(git rev-parse HEAD)" = "GITHUB_SHA"
-            ./mvmw -B -DskipTests \
-            -Dspring-boot.build-image.imageName="$IMAGE" spring-boot:build-image     
+  staging:
+    name: Deploy the verified commit to Kind
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      IMAGE: petclinic:${{ github.sha }}
+      KIND_CLUSTER_NAME: petclinic-staging
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'adopt'
+          cache: maven
 
-        - name Create the kind staging cluster 
-          uses: helm/kind-action@v1
-          with: 
-            cluster_name: ${{ env.KIND_CLUSTER_NAME }}
+      - name: Build the verified commit's image
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          ./mvnw -B -DskipTests \
+            -Dspring-boot.build-image.imageName="$IMAGE" spring-boot:build-image
 
-        - name: Load the image into kind
-          run: kind laod docker-image "$IMAGE" --name "$KIND_CLUSTER_NAME"
+      - name: Create the Kind staging cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: ${{ env.KIND_CLUSTER_NAME }}
 
-        - name: Deploy postgresql
-          run: |
-            test "$kubectln config current-context" = "kind-$KIND_CLUSTER_NAME"
-            kubectl apply -f k8s/db.yml
-            kubectl rollout status deployment/demo-ddb --timeout=180s
+      - name: Load the image into Kind
+        run: kind load docker-image "$IMAGE" --name "$KIND_CLUSTER_NAME"
 
-        - name: Deploy the commit-tagged PetClinic image
-          run: | 
-          stagging_dir="$(mktemp -d)"
-          trap 'rm -rf "$stagging_dir"' EXIT
-          cp k8s/petclinic.yml "$staging_dir"
-          #Render the image override before the first rollout starts
-          cat > "$stagging_dir/kustomization.yaml" <<EOF
+      - name: Deploy PostgreSQL
+        run: |
+          test "$(kubectl config current-context)" = "kind-$KIND_CLUSTER_NAME"
+          kubectl apply -f k8s/db.yml
+          kubectl rollout status deployment/demo-db --timeout=180s
+
+      - name: Deploy the commit-tagged PetClinic image
+        run: |
+          staging_dir="$(mktemp -d)"
+          trap 'rm -rf "$staging_dir"' EXIT
+          cp k8s/petclinic.yml "$staging_dir/"
+          # Render the image override before the first rollout starts.
+          cat > "$staging_dir/kustomization.yaml" <<EOF
           apiVersion: kustomize.config.k8s.io/v1beta1
-          kind: kustomization
-          resources: 
+          kind: Kustomization
+          resources:
             - petclinic.yml
           patches:
             - patch: |-
-              apiVersion: apps/v1
-              kind: Deployment
-              metadata:
-                name: petclinic
-              spec:
-                template: 
-                  spec:
-                    containers:
-                      - name: workload
-                        images: $IMAGE
-                        imagePullPolicy: Never
+                apiVersion: apps/v1
+                kind: Deployment
+                metadata:
+                  name: petclinic
+                spec:
+                  template:
+                    spec:
+                      containers:
+                        - name: workload
+                          image: $IMAGE
+                          imagePullPolicy: Never
           EOF
-          kubectl apply -k "$stagging_dir"
+          kubectl apply -k "$staging_dir"
           kubectl rollout status deployment/petclinic --timeout=180s
 
-        -name: verify the running image and PostgreSQL database
-          run: bash .github/script/verify-staging.sha  
+      - name: Verify the running image and PostgreSQL data
+        run: bash .github/scripts/verify-staging.sh
