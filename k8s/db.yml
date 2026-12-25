@@ -40,17 +40,9 @@ spec:
       labels:
         app: demo-db
     spec:
-      automountServiceAccountToken: false
       containers:
-        - image: postgres:19.0
+        - image: postgres:18.4
           name: postgresql
-          resources: 
-            requests:
-            cpu: "100m"
-            memory: "256mi"
-            ephemeral-storage: "512mi"
-          limits:
-            memory: "512moi"  
           env:
             - name: POSTGRES_USER
               valueFrom:
